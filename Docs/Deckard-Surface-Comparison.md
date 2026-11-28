@@ -2,9 +2,10 @@
 
 **Initial review:** 2026-11-17
 
-**Latest review:** 2026-11-21
+**Latest review:** 2026-11-28
 
-**Status:** Source review complete; hardware validation deferred until the owner provides access.
+**Status:** Source review and initial local MK3 bench complete; display backlight
+verified, D0 field read/write verified, sensitivity/velocity semantics still open.
 
 ## Scope and evidence
 
@@ -21,9 +22,9 @@ Initial review revisions:
 - Paulinche `525ff7f8cbb83b303ead633b0239f5db0a787ceb`.
 
 Findings come from source, documentation, tests, and existing screen images.
-Neither Deckard nor a new hardware benchmark was run for this review. External
-hardware findings below are attributed to Deckard; they are not new
-CompleteControl bench evidence. Some Deckard documents still describe older
+The initial and 2026-11-21 source reviews did not run Deckard or a new hardware
+benchmark. Their external hardware findings are attributed to Deckard. The
+2026-11-28 local bench below adds separate CompleteControl hardware evidence. Some Deckard documents still describe older
 NI-script paths or unfinished features that current source implements, so the
 current driver and controller scripts take precedence for implementation facts.
 
@@ -260,7 +261,7 @@ panel's setting affects both panels. These claims require verification on our
 unit; existing local per-lamp calibration should not be replaced blindly.
 See its [USB findings](https://github.com/Panic-Signals/Deckard/blob/afcc9a82cbede43d64369cc35e0b6c25098f7a74/docs/mk3-usb.md).
 
-**Deferred bench work:** Once hardware access is provided, build bounded,
+**Bench workflow:** Use bounded,
 explicit test routines for descriptor/report capture, preserved feature-report
 read/modify/write, stepped brightness comparisons, sensitivity readback, and
 reconnect/power-cycle behavior. Record firmware identity, raw reports, effects,
@@ -269,6 +270,78 @@ audio, MIDI, and DFU remain untouched. Promote verified findings to the
 canonical [Protocol Guide](Komplete-Kontrol-Protocol-Guide.md) with any eventual
 implementation, then expose reusable behavior through Widget Lab and focused
 coverage.
+
+### Local bench results: 2026-11-28
+
+Connected hardware: S61 MK2 `17cc:1620`, firmware 0.6.0, and MASCHINE MK3
+`17cc:1600`, firmware 1.4.6. The initial bench used bounded diagnostics
+through the existing connection.
+The resulting [typed daemon/Kit2 settings API](Komplete-Kontrol-Protocol-Guide.md#client-surface-settings-api)
+now exposes the verified backlight and sensitivity fields, with preserved-report
+writes and full readback verification. Output reports remain limited to
+`0x80`/`0x81`; no velocity defaults changed.
+
+On the MK3, `F8` and `F9` each returned 11 bytes including the report ID.
+Buffer byte 8 was initially 100. Setting either report to 20 changed the
+readback of **both** reports to 20; the owner independently confirmed both
+physical panels dimmed together. Both original reports were restored and
+compared byte for byte. `D0` returned 33 bytes; buffer byte 7 was initially 75.
+Values 25, 50, 75, and 100 were written and read back, with all other bytes
+preserved and exact original-report restoration verified.
+
+A final input capture used one unchanged, running MASCHINE daemon for four
+10-second phases. The observer sent no registration or commands and received
+raw input over the existing text socket. A separate EP0-only feature worker
+changed D0; it claimed/detached no interfaces and did not restart the daemon.
+The owner confirmed normal input still worked afterward.
+
+| D0 byte 7 | Pad reports | Native strike records | Touch records | Native strike median |
+| --- | ---: | ---: | ---: | ---: |
+| 75, before | 46 | 9 | 0 | 174 |
+| 25 | 75 | 3 | 7 | 196 |
+| 100 | 81 | 0 | 12 | none |
+| 75, after | 98 | 3 | 14 | 173 |
+
+These are raw records, not reconstructed musical notes. The same setting 75
+produced very different native-strike/touch proportions before and after.
+Human force was uncontrolled, the native-strike subset is threshold-selected,
+and no reference Maschine MIDI was recorded. This establishes working input
+while changing the candidate field, not a calibrated sensitivity direction,
+curve, recommended default, or parity with Maschine. The initial longer pilot
+also showed strong drift between its reference phases.
+
+Retained evidence: [feature transfers](../Tests/Fixtures/MK3SurfaceSettings/feature-test.txt),
+[compressed raw pad capture](../Tests/Fixtures/MK3SurfaceSettings/pad-sequence.log.gz),
+and [structured phase summary](../Tests/Fixtures/MK3SurfaceSettings/pad-summary.json).
+The [canonical protocol guide](Komplete-Kontrol-Protocol-Guide.md) records the
+verified layouts and remaining limits.
+
+Reproduce through the existing daemon:
+
+```sh
+swift build --product MK2USBSpy
+sudo Scripts/mk3-settings-capture.sh | tee /tmp/cc-mk3-settings.txt
+sudo Scripts/mk3-settings-capture.sh --test | tee /tmp/cc-mk3-settings-test.txt
+sudo python3 Scripts/mk3-pad-bench.py --seconds 10 | tee /tmp/cc-mk3-pads-live.txt
+Scripts/mk3-pad-summary.py /tmp/cc-mk3-pads-live.txt --json
+```
+
+An earlier direct-HID capture stopped/restarted the daemon and detached HID
+interface 4. Input then failed after handoff despite valid feature readback
+and existing LCD content; restarting the daemon did not recover it, while
+power cycling did. A single direct USB session kept input alive internally,
+but its final handoff reproduced the failure. Clearing the HID endpoint's
+halt/data-toggle state did not fix that handoff. The libusb macOS backend
+implements detach/attach through whole-device re-enumeration even when called
+with one interface number. That is a concrete lifecycle concern, not proof of
+the exact fault. The new diagnostic paths therefore avoid daemon handoff and
+interface detach entirely. Production lifecycle behavior is unchanged.
+
+S61 descriptor capture also declares `F3` output and `F8`/`F9` features. No
+S61 settings were written in that initial pass; the subsequent S61 acceptance
+below separately verifies its brightness field.
+`F3` global LED dimming remains untested; it is output-only according to Deckard,
+so agree on a final level before testing rather than promising exact rollback.
 
 ## Priority 2: Velocity curves against Maschine
 
@@ -370,12 +443,66 @@ it, while preserving routing, note ownership, recording, and command semantics.
 
 ## Agreed continuation
 
-The owner will announce when hardware access is available. Until then,
-priorities 1 and 2 remain documented investigations: no probing, feature-report
-writes, new test routines, or production behavior changes are part of this
-documentation task. Resume with those two bench investigations first.
+Hardware access was provided on 2026-11-28. The initial bench above verifies
+MK3 backlight behavior and preserved D0 field read/write. The subsequent S61
+pass also verifies common display brightness on firmware 0.6.0. Global LED dimming,
+controlled sensitivity tests, and velocity correlation against Maschine remain
+open. Widget Lab provides common display brightness on these two verified
+profiles and four-stage hardware sensitivity on MK3 firmware 1.4.6 through the
+typed ccd API. Host velocity/pressure calibration defaults remain unchanged.
 
 Keep the current CompleteControl architecture. Use the resulting measurements
 to decide which settings and velocity profiles to implement; pressure use,
 latency work, jitter filtering, and end-user customization are subsequent
 product decisions.
+
+
+### Widget Lab / ccd API acceptance: 2026-11-28
+
+The installed ccd now exposes the typed settings API described in the Protocol
+Guide. Its real MK3 path read brightness 100, set/read back 60, then restored/read
+back 100 while preserving the independently selected sensitivity 0. The owner
+confirmed that physical pad input and E1 **HW SENS** both continued working after
+the daemon update. Widget Lab was rebuilt/restarted, both new screen layouts were
+captured from the running hardware daemon, and the pad page was left open without
+resetting the owner's sensitivity choice. The S61 was off and was not tested.
+
+Validation: 421 Swift tests passed, including eight surface-settings tests;
+the native headless MK3 → ccd → Kit2 → Widget Lab flow exercised both encoder
+controls and confirmed their hardware-model readbacks. The catalogue covers
+21/21 demos and HIG snapshots include the unsupported state. The older
+`widget-lab-test.py` browser preflight uses MK2 automation frames and cannot drive
+the MK3 browser; this acceptance uses native headless MK3 gestures instead.
+
+
+### S61 brightness and 1.0 API follow-up: 2026-11-28
+
+On S61 MK2 firmware 0.6.0, HID interface 2 returned 11-byte F8/F9 reports with
+brightness at buffer byte 8. F8=20 changed both readbacks. The owner confirmed
+both physical displays dimmed together and returned to their original level;
+both full original reports were restored and verified byte for byte. Production
+uses F8 and verifies both peers on S61 and MK3; S61 D0 is never queried. S49/S88
+and other firmware are not included in that support claim.
+
+The public pad-sensitivity setter now permits only 25, 50, 75, 100, retaining
+75 as its default. Existing raw values remain visible until explicitly changed;
+no startup default is written. This is an application policy, not a calibrated
+measurement of NI's stages or the hardware's response curve. Brightness retains
+fine control. Double-touch E1 resets pad sensitivity to 75; F2 reloads settings.
+
+Rapid encoder turns exposed a control-channel startup race: legacy input text
+could arrive before a new settings connection's first binary ACK. Kit2 now
+retains a dedicated settings connection; binary control clients consume only
+known bounded legacy prelude lines, and ccd serializes legacy writes with binary
+classification. Failed SETs discard queued targets and trigger one fresh read.
+The application version becomes 1.0.<Git revision count>; human protocol 4 and
+binary framing version 1 are unchanged.
+
+Final validation of the 1.0 changes: 426 Swift tests in 72 suites and all 34
+Python script tests passed. Two native headless MK3 encoder stress runs sent
+1,500 events each through ccd and Widget Lab (brightness and pad sensitivity),
+with no settings errors/timeouts and matching final readbacks. Double-touch
+restored sensitivity to 75 even when the opening value was 25. The catalogue
+covers 21/21 demos; the three new HIG views were regenerated and visually checked.
+S61 bench evidence is retained in
+[the sanitized fixture](../Tests/Fixtures/S61SurfaceSettings/feature-test.txt).

@@ -33,6 +33,11 @@ KontrolUSBResult KontrolUSBLibUSBSessionStatus(KontrolUSBLibUSBSessionRef sessio
 KontrolUSBResult KontrolUSBLibUSBSessionHealth(KontrolUSBLibUSBSessionRef session);
 int KontrolUSBLibUSBSessionDeviceLost(KontrolUSBLibUSBSessionRef session);
 KontrolUSBResult KontrolUSBLibUSBSessionWrite(KontrolUSBLibUSBSessionRef session, uint8_t reportID, const uint8_t *payload, uint32_t payloadLen);
+// HID Feature reports on the existing session's EP0. Buffers INCLUDE the report ID.
+// No interface claim, detach or re-enumeration. Exact report lengths are required.
+KontrolUSBResult KontrolUSBLibUSBSessionGetFeature(KontrolUSBLibUSBSessionRef session, uint8_t reportID, uint8_t *bytes, uint32_t count);
+KontrolUSBResult KontrolUSBLibUSBSessionSetFeature(KontrolUSBLibUSBSessionRef session, uint8_t reportID, const uint8_t *bytes, uint32_t count);
+
 KontrolUSBResult KontrolUSBLibUSBSessionWriteMK2Display(KontrolUSBLibUSBSessionRef session, uint8_t screen, uint16_t x, uint16_t y, uint16_t width, uint16_t height, const uint16_t *pixelsRGB565, uint32_t pixelCount, uint32_t timeoutMs);
 KontrolUSBResult KontrolUSBLibUSBSessionWriteMK2DisplayBytes(KontrolUSBLibUSBSessionRef session, uint8_t screen, uint16_t x, uint16_t y, uint16_t width, uint16_t height, const uint8_t *pixelsRGB565BE, uint32_t byteCount, uint32_t timeoutMs);
 KontrolUSBResult KontrolUSBLibUSBSessionWriteMK2DisplayPacket(KontrolUSBLibUSBSessionRef session, const uint8_t *packet, uint32_t byteCount, uint32_t timeoutMs);

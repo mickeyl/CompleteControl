@@ -45,7 +45,7 @@ struct WidgetLab {
             surface: surface,
             log: controlEnabled ? stderrLog : MK2SurfaceEventRunner.stdoutLog
         )
-        await runner.run { _ in
+        await runner.run(initialRender: { _ in
             await lab.showBrowser()
             if controlEnabled {
                 fputs("widget-lab control mode — JSON Lines on stdin/stdout.\n", stderr)
@@ -57,7 +57,11 @@ struct WidgetLab {
             if replEnabled {
                 startREPL(lab)
             }
-        }
+        }, onConnected: { _, _ in
+            await lab.hardwareConnectionChanged()
+        }, onRetrying: { _, _ in
+            await lab.hardwareConnectionChanged()
+        })
     }
 
     private static let stderrLog: MK2SurfaceEventRunner.LogHandler = { message in

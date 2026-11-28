@@ -18,6 +18,7 @@ let guideCompletionValues = ["all", "keys", "off"] + namedLEDColors.keys.sorted(
 let labDemos: [any LabDemo] = [
     EncoderFeelDemo(),
     PanoramaDemo(),
+    DisplayBrightnessDemo(),
     MK3LEDCalibrationDemo(),
     MK3PadCalibrationDemo(),
     TypeSpecimenDemo(),
@@ -85,6 +86,7 @@ actor LabShell {
     let demoRegistry: [any LabDemo] = DemoCategory.allCases.flatMap { category in
         labDemos.filter { $0.descriptor.category == category }
     }
+    private let hardwareSettings = LabHardwareSettings()
     private var activeDemo: (any LabDemo)?
     private var lampOverrides: [KKMK2ButtonLED: MK2LampState2] = [:]
     private var guideOverrides: [Int: KKRGB] = [:]
@@ -120,6 +122,9 @@ actor LabShell {
 
     private func labContext() -> LabContext {
         LabContext(
+            hardwareSettings: hardwareSettings,
+            readSurfaceSettings: { [surface] in try await surface.surfaceSettings() },
+            setSurfaceSetting: { [surface] setting, value in try await surface.setSurfaceSetting(setting, value: value) },
             deviceFamily: deviceFamily,
             renderer: freeTypeRenderer,
             update: { [weak self] mutation in
@@ -235,7 +240,15 @@ actor LabShell {
     func openDemo(_ demo: any LabDemo) async {
         activeDemo?.demoWillClose()
         activeDemo = demo
+        if demo.descriptor.id == "display-brightness" || demo.descriptor.id == "mk3-pad-calibration" {
+            hardwareSettings.refresh(labContext())
+        }
         mode = .demo
+        await render()
+    }
+
+    func hardwareConnectionChanged() async {
+        hardwareSettings.invalidate()
         await render()
     }
 
@@ -363,6 +376,7 @@ actor LabShell {
     // Headless verification hook: render each implemented unit's two-screen scene to a PNG
     // without a surface/daemon connection. Driven by WIDGET_LAB_SNAPSHOT_DIR at launch.
     func snapshotAll(to directory: String) async {
+        hardwareSettings.prepareSnapshot()
         // The browser itself, once per category filter.
         mode = .browser
         for index in 0..<Self.demoBrowserCategoryValues.count {
@@ -374,6 +388,7 @@ actor LabShell {
 
         mode = .demo
         for demo in demoRegistry {
+            hardwareSettings.prepareSnapshot()
             activeDemo = demo
             for variant in [""] + demo.descriptor.snapshotVariants {
                 demo.prepareSnapshot(variant: variant)

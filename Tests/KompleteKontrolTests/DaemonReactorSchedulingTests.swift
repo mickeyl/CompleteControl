@@ -58,8 +58,8 @@ struct DaemonReactorSchedulingTests {
 
     @Test("Daemon human version does not replace protocol compatibility")
     func daemonHumanVersionDoesNotReplaceProtocolCompatibility() {
-        #expect(KompleteKontrolLibUSBServer.daemonVersion.hasPrefix("0.9."))
-        let patch = KompleteKontrolLibUSBServer.daemonVersion.dropFirst("0.9.".count)
+        #expect(KompleteKontrolLibUSBServer.daemonVersion.hasPrefix("1.0."))
+        let patch = KompleteKontrolLibUSBServer.daemonVersion.dropFirst("1.0.".count)
         let patchIsNumeric = patch.allSatisfy { $0.isNumber }
         #expect(!patch.isEmpty)
         #expect(patchIsNumeric)

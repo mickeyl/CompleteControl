@@ -4,16 +4,18 @@
 
 - No item is currently committed as the immediate next slice.
 
-## Waiting for hardware access
+## Hardware follow-up
 
-- **Deckard follow-up: MK3 hardware settings and velocity curves (noted
-  2026-11-17).** The owner will announce when hardware access is available.
-  Then build bounded test routines for (1) global LED brightness, display
-  backlight, and hardware pad sensitivity, and (2) timestamped HID/Maschine
-  MIDI measurements of velocity curves. These are external findings pending
-  local verification, not established protocol behavior or implementation
-  commitments. See the full [Deckard surface comparison](Deckard-Surface-Comparison.md),
-  including source revisions, evidence limits, and the deferred bench scope.
+- **Deckard follow-up: remaining settings and velocity measurements (updated
+  2026-11-28).** Display backlight is now verified and exposed through ccd/Kit2
+  on MK3 firmware 1.4.6 and S61 MK2 firmware 0.6.0. MK3 D0 read/write is verified
+  and Widget Lab exposes four sensitivity stages with the existing 75% default;
+  its calibrated musical effect remains unresolved. Still deferred: global F3
+  LED brightness, controlled pad-response measurements, timestamped HID/Maschine
+  MIDI velocity correlation, and other model/firmware support. Preserve current
+  host velocity defaults until measurements justify a change. See the full
+  [Deckard surface comparison](Deckard-Surface-Comparison.md), including source
+  revisions, evidence limits, and the retained bench fixtures.
 
 ## Investigations from the Deckard follow-up
 

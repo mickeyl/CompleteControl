@@ -180,6 +180,9 @@ public actor MK2Surface2 {
     private var padOverlay: [Int: MK2LightGuideColor]?
     private var lastLampReports: [UInt8: [UInt8]] = [:]
     private var lastKeyCodes: [UInt8] = []
+    private var settingsDeviceGeneration: UInt64 = 0
+    private let settingsQueue = DispatchQueue(label: "media.vanille.surface.settings")
+    private var settingsClient: KompleteKontrolDaemonBinaryClient?
     private var controlClient: KompleteKontrolDaemonBinaryClient?
     private var eventClient: KompleteKontrolDaemonBinaryClient?
     private var displayClient: KompleteKontrolDaemonBinaryClient?
@@ -253,6 +256,7 @@ public actor MK2Surface2 {
         displayWriter.deactivate()
         unregisterDaemonClient()
         daemonSessionGeneration &+= 1
+        settingsClient = nil
         controlClient = nil
         eventClient = nil
         displayClient = nil
@@ -287,6 +291,44 @@ public actor MK2Surface2 {
 
     public func present(_ next: MK2SurfaceScene2) {
         scene = next
+    }
+
+    /// Hardware capabilities and confirmed values, without taking USB ownership.
+    public func surfaceSettings() async throws -> KKSurfaceSettings {
+        try await performSettingsRequest { try $0.surfaceSettings() }
+    }
+
+    @discardableResult
+    public func setSurfaceSetting(_ setting: KKSurfaceSetting, value: Int) async throws -> KKSurfaceSettingState {
+        try await performSettingsRequest { try $0.setSurfaceSetting(setting, value: value) }
+    }
+
+    private func performSettingsRequest<T: Sendable>(
+        _ operation: @escaping @Sendable (KompleteKontrolDaemonBinaryClient) throws -> T
+    ) async throws -> T {
+        guard running, deviceInfo != nil, let control = controlClient, let socketPath = activeDaemonSocketPath else {
+            throw KKSurfaceSettingsError.disconnected
+        }
+        if settingsClient == nil {
+            settingsClient = KompleteKontrolDaemonBinaryClient(channel: .control, socketPath: socketPath)
+        }
+        guard let client = settingsClient else { throw KKSurfaceSettingsError.disconnected }
+        let generation = settingsDeviceGeneration
+        do {
+            let result: T = try await withCheckedThrowingContinuation { continuation in
+                settingsQueue.async {
+                    // Dedicated, persistent and unregistered: no ownership change,
+                    // no per-detent connection churn, no LED request lock contention.
+                    do { continuation.resume(returning: try operation(client)) }
+                    catch { continuation.resume(throwing: error) }
+                }
+            }
+            guard running, controlClient === control, deviceInfo != nil, settingsDeviceGeneration == generation else { throw KKSurfaceSettingsError.disconnected }
+            return result
+        } catch {
+            if settingsClient === client { settingsClient = nil }
+            throw error
+        }
     }
 
     public func beginDisplayMeasurementSession() throws -> String {
@@ -546,6 +588,8 @@ public actor MK2Surface2 {
                 if message == KKDaemonSessionPolicy.evictionNotice {
                     evict()
                 } else if message.hasPrefix("device reconnected") {
+                    settingsDeviceGeneration &+= 1
+                    settingsClient = nil
                     // A session that registered before the device was plugged in (or
                     // survived an unplug) already ran its lamp/key/display writes once —
                     // those calls updated the "last sent" caches even though the daemon
@@ -555,6 +599,8 @@ public actor MK2Surface2 {
                     // delta against a cache the hardware never actually received is empty.
                     replaySurfaceState()
                 } else if message.hasPrefix("device disconnected") {
+                    settingsDeviceGeneration &+= 1
+                    settingsClient = nil
                     // Clear the identity so ticks quiesce (see the tick guard)
                     // instead of reconciling against the vanished device;
                     // replaySurfaceState() re-establishes everything on the
@@ -582,6 +628,7 @@ public actor MK2Surface2 {
         timer = nil
         displayWriter.deactivate()
         daemonSessionGeneration &+= 1
+        settingsClient = nil
         controlClient = nil
         eventClient = nil
         displayClient = nil
@@ -1103,6 +1150,7 @@ public actor MK2Surface2 {
     private func resetDaemonSession() {
         displayWriter.deactivate()
         daemonSessionGeneration &+= 1
+        settingsClient = nil
         controlClient = nil
         eventClient = nil
         displayClient = nil

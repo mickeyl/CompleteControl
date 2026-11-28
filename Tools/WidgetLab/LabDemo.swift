@@ -101,6 +101,9 @@ extension KontrolDeviceFamily {
 /// state mutation on the shell's executor followed by a re-present. Demos
 /// never talk to the surface directly.
 struct LabContext: Sendable {
+    var hardwareSettings = LabHardwareSettings()
+    var readSurfaceSettings: @Sendable () async throws -> KKSurfaceSettings = { throw KKSurfaceSettingsError.disconnected }
+    var setSurfaceSetting: @Sendable (KKSurfaceSetting, Int) async throws -> KKSurfaceSettingState = { _, _ in throw KKSurfaceSettingsError.disconnected }
     let deviceFamily: KontrolDeviceFamily
     let renderer: FreeTypeTextRenderer?
     /// Run a mutation on the shell's executor, then re-present.

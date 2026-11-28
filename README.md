@@ -122,6 +122,11 @@ Clients normally use `KontrolSurfaceKit2`. Direct protocol APIs in
 
 ## Daemon
 
+ccd uses version **1.0.<build>**, with the build number taken from Git's revision
+count (`ccd --version`; `ccd --revision` also identifies the source commit).
+The surface-settings API is additive: human protocol 4 and binary framing
+version 1 remain compatible. Update ccd and the SDK together to use it.
+
 Build and install the release daemon:
 
 ```bash
@@ -249,7 +254,10 @@ Add the package products needed by an application:
   F1-F8 commands, while `MK2HoldActionOverlayElement` selects persistent values;
 - FreeType/HarfBuzz text plus fixed-pitch tracker rendering;
 - lamps, light-guide colors, and semantic input bindings;
-- display diffing and binary display transport.
+- display diffing and binary display transport;
+- typed `surfaceSettings()` / `setSurfaceSetting(_:value:)` APIs for verified
+  hardware controls, including supported values, defaults and confirmed readback
+  ([protocol and support](Docs/Komplete-Kontrol-Protocol-Guide.md#client-surface-settings-api)).
 
 New reusable Kit2 APIs should be demonstrated in `widget-lab` and covered
 by focused or snapshot tests.
@@ -268,7 +276,15 @@ make display-codec-benchmark
 
 - `MK2SurfaceDemo` is the compact hardware feature demo.
 - `widget-lab` exercises the production Kit2 widgets and includes a REPL
-  for palette LEDs and light-guide control.
+  for palette LEDs and light-guide control. In Calibration, **Display Brightness**
+  adjusts both backlights with E1; **MASCHINE MK3 Pad Calibration** adds E1 hardware
+  sensitivity at **25%, 50%, 75% or 100%** alongside the existing E5-E8 MIDI mapping
+  controls. Double-touch E1 restores brightness's opening value or sensitivity's
+  unchanged **75% default**; F1 clears pad samples and F2 reloads hardware settings.
+  Brightness is verified on MASCHINE MK3 firmware 1.4.6 and S61 MK2 firmware 0.6.0;
+  hardware pad sensitivity is MK3-only. Other firmware/models show an unavailable
+  control. Opening a page never writes a default. For MASCHINE, launch with
+  `KK_DAEMON_SOCKET=/var/run/kompletekontrol-maschine.sock make widget-lab`.
 - `KontrolSimulator` emulates either the S61 MK2 or MASCHINE MK3 panel. Use
   `make run-simulator` for KONTROL or `make run-mk3-simulator` for MASCHINE.
   Both profiles start a user-level simulator daemon from the Daemon menu and

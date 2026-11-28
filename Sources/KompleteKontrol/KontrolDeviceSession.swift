@@ -19,6 +19,9 @@ protocol KontrolDeviceSession: AnyObject {
     var status: KontrolUSBResult { get }
     var health: KontrolUSBResult { get }
 
+    /// Feature buffers include the report ID; exact lengths, unlike output payloads.
+    func getFeature(reportID: UInt8, count: Int) -> (result: KontrolUSBResult, bytes: [UInt8])
+    func setFeature(reportID: UInt8, bytes: [UInt8]) -> KontrolUSBResult
     func write(reportID: UInt8, payload: [UInt8]) -> KontrolUSBResult
     func writeMK2DisplayBytes(screen: UInt8, x: UInt16, y: UInt16, width: UInt16, height: UInt16,
                               pixels: [UInt8], timeoutMs: UInt32) -> KontrolUSBResult
@@ -42,6 +45,16 @@ protocol KontrolDeviceSession: AnyObject {
     func handleEvents(timeoutMs: Int)
     @discardableResult func cancelPendingOutput() -> Int32
     func close()
+}
+
+extension KontrolDeviceSession {
+    func getFeature(reportID: UInt8, count: Int) -> (result: KontrolUSBResult, bytes: [UInt8]) {
+        var result = KontrolUSBResult(); result.status = -12
+        return (result, [])
+    }
+    func setFeature(reportID: UInt8, bytes: [UInt8]) -> KontrolUSBResult {
+        var result = KontrolUSBResult(); result.status = -12; return result
+    }
 }
 
 /// The real device: a thin wrapper over the opaque libusb session handle. Every method is
@@ -95,6 +108,21 @@ final class LibUSBDeviceSession: KontrolDeviceSession {
     var isDeviceLost: Bool { KontrolUSBLibUSBSessionDeviceLost(ref) != 0 }
     var status: KontrolUSBResult { KontrolUSBLibUSBSessionStatus(ref) }
     var health: KontrolUSBResult { KontrolUSBLibUSBSessionHealth(ref) }
+
+    func getFeature(reportID: UInt8, count: Int) -> (result: KontrolUSBResult, bytes: [UInt8]) {
+        guard (1...64).contains(count) else { var r = KontrolUSBResult(); r.status = -2; return (r, []) }
+        var bytes = [UInt8](repeating: 0, count: count)
+        let result = bytes.withUnsafeMutableBufferPointer {
+            KontrolUSBLibUSBSessionGetFeature(ref, reportID, $0.baseAddress, UInt32($0.count))
+        }
+        return (result, Array(bytes.prefix(Int(result.transferredBytes))))
+    }
+
+    func setFeature(reportID: UInt8, bytes: [UInt8]) -> KontrolUSBResult {
+        bytes.withUnsafeBufferPointer {
+            KontrolUSBLibUSBSessionSetFeature(ref, reportID, $0.baseAddress, UInt32($0.count))
+        }
+    }
 
     func write(reportID: UInt8, payload: [UInt8]) -> KontrolUSBResult {
         var bytes = payload

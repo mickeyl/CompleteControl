@@ -1,0 +1,115 @@
+{
+  "model": "MASCHINE MK3",
+  "product_id": "0x1600",
+  "bcd_device": "0x0146",
+  "date": "2026-11-28",
+  "clock": "daemon monotonic nanoseconds",
+  "source": "pad-sequence.log.gz",
+  "interpretation": "Raw records, not semantic notes; uncontrolled human force; no velocity curve inferred.",
+  "phases": [
+    {
+      "path": "pad-sequence.log.gz",
+      "physical_pad": 1,
+      "phase": 1,
+      "sensitivity": 75,
+      "pad_reports": 46,
+      "raw_touch_records": {
+        "count": 0,
+        "minimum": null,
+        "median": null,
+        "maximum": null
+      },
+      "raw_strike_records": {
+        "count": 9,
+        "minimum": 156,
+        "median": 174,
+        "maximum": 242
+      },
+      "raw_pressure_records": {
+        "count": 30,
+        "minimum": 0,
+        "median": 69.0,
+        "maximum": 176
+      },
+      "raw_release_record_count": 9
+    },
+    {
+      "path": "pad-sequence.log.gz",
+      "physical_pad": 1,
+      "phase": 2,
+      "sensitivity": 25,
+      "pad_reports": 75,
+      "raw_touch_records": {
+        "count": 7,
+        "minimum": 4,
+        "median": 12,
+        "maximum": 91
+      },
+      "raw_strike_records": {
+        "count": 3,
+        "minimum": 175,
+        "median": 196,
+        "maximum": 204
+      },
+      "raw_pressure_records": {
+        "count": 55,
+        "minimum": 0,
+        "median": 37,
+        "maximum": 159
+      },
+      "raw_release_record_count": 10
+    },
+    {
+      "path": "pad-sequence.log.gz",
+      "physical_pad": 1,
+      "phase": 3,
+      "sensitivity": 100,
+      "pad_reports": 81,
+      "raw_touch_records": {
+        "count": 12,
+        "minimum": 7,
+        "median": 14.0,
+        "maximum": 121
+      },
+      "raw_strike_records": {
+        "count": 0,
+        "minimum": null,
+        "median": null,
+        "maximum": null
+      },
+      "raw_pressure_records": {
+        "count": 60,
+        "minimum": 0,
+        "median": 36.0,
+        "maximum": 146
+      },
+      "raw_release_record_count": 12
+    },
+    {
+      "path": "pad-sequence.log.gz",
+      "physical_pad": 1,
+      "phase": 4,
+      "sensitivity": 75,
+      "pad_reports": 98,
+      "raw_touch_records": {
+        "count": 14,
+        "minimum": 6,
+        "median": 13.5,
+        "maximum": 137
+      },
+      "raw_strike_records": {
+        "count": 3,
+        "minimum": 162,
+        "median": 173,
+        "maximum": 175
+      },
+      "raw_pressure_records": {
+        "count": 65,
+        "minimum": 0,
+        "median": 37,
+        "maximum": 180
+      },
+      "raw_release_record_count": 17
+    }
+  ]
+}

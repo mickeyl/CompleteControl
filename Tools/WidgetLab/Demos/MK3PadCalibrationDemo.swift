@@ -12,7 +12,7 @@ final class MK3PadCalibrationDemo: LabDemo, @unchecked Sendable {
         title: "MASCHINE MK3 Pad Calibration",
         category: .calibration,
         summary: "Soft-hit threshold, velocity, and poly-pressure curves",
-        detail: "Hit every pad five times from very soft to hard. The left display tracks sample progress in the physical 4x4 layout. The right display distinguishes recovered touch/pressure hits from native strikes and shows the independent pressure signal. E5 sets the soft-hit threshold; E6-E8 tune velocity ceiling and pressure.",
+        detail: "Hit every pad five times from very soft to hard. The left display tracks sample progress in the physical 4x4 layout. The right display distinguishes recovered touch/pressure hits from native strikes and shows the independent pressure signal. F1 clears samples. E1 selects hardware sensitivity 25/50/75/100% (clears samples on change); double-touch restores the 75% default. F2 re-reads hardware settings. E5 sets the soft-hit threshold; E6-E8 tune velocity ceiling and pressure.",
         snapshotVariants: ["strike"],
         requiredFamily: .maschineMK3
     )
@@ -35,6 +35,8 @@ final class MK3PadCalibrationDemo: LabDemo, @unchecked Sendable {
         var source: KontrolPadHitSource
     }
 
+    private var observedSensitivity: Int?
+    private var settings: LabHardwareSettings?
     private var strikeFloor = 8
     private var strikeCeiling = 768
     private var pressureFloor = 64
@@ -58,6 +60,12 @@ final class MK3PadCalibrationDemo: LabDemo, @unchecked Sendable {
     }
 
     func buildScene(_ context: LabContext) -> MK2SurfaceScene2 {
+        settings = context.hardwareSettings
+        context.hardwareSettings.ensureLoaded(context)
+        if let sensitivity = context.hardwareSettings.snapshot?[.padSensitivity]?.value {
+            if let previous = observedSensitivity, previous != sensitivity { clear() }
+            observedSensitivity = sensitivity
+        }
         var scene = MK2DoubleScreenDSL(
             left: padMatrixScreen(context),
             right: analysisScreen(context)
@@ -69,6 +77,10 @@ final class MK3PadCalibrationDemo: LabDemo, @unchecked Sendable {
                 demo.requestRefresh(context)
             }
         }
+        scene.bindings.onPress(.function1) { [weak self] in
+            context.update { self?.clear() }
+        }
+        scene.lamps[.function1] = .on(KKRGB(red: 255, green: 255, blue: 255), intensity: 1)
         scene.diagnosticLEDBytes = padLEDBytes()
         return scene
     }
@@ -121,7 +133,7 @@ final class MK3PadCalibrationDemo: LabDemo, @unchecked Sendable {
 
     func testState() -> String? {
         let analysis = selectedAnalysis
-        return "pad=\(selectedPadIndex + 1) hits=\(midiHitCount) samples=\(hitSamples[selectedPadIndex].count)/5 pressure=\(analysis?.currentPressure ?? 0) velocity=\(analysis?.velocityValue ?? 0)"
+        return "\(settings?.state(.padSensitivity) ?? "") pad=\(selectedPadIndex + 1) hits=\(midiHitCount) samples=\(hitSamples[selectedPadIndex].count)/5 pressure=\(analysis?.currentPressure ?? 0) velocity=\(analysis?.velocityValue ?? 0)"
     }
 
     // MARK: - Input and calibration
@@ -294,23 +306,23 @@ final class MK3PadCalibrationDemo: LabDemo, @unchecked Sendable {
         let selected = selectedPadIndex
         let sampleCount = samples.reduce(0) { $0 + $1.count }
         return MK2RegularScreenDSL(
-            header: .title(title: "MK3 Pad Calibration", subtitle: "5 hits per pad: soft to hard"),
-            footer: .hint("Clear, then play Pads 1-16 at five increasing levels")
+            header: .title(title: "MK3 Pad Calibration", subtitle: "F1 clear | 5 hits per pad"),
+            footer: .encoderArea()
         ) {
             MK2AnyScreenElement { frame, elementContext, _ in
                 guard let content = elementContext.layout?.contentRect else { return }
                 let left = content.x + 8
-                let top = content.y + 5
+                let top = content.y
                 BitmapLabel("PHYSICAL PAD MATRIX", font: .gridBold, color: Palette.text)
                     .draw(into: &frame, x: left, y: top, clip: content)
                 BitmapLabel("SAMPLES \(sampleCount)/80", font: .grid, color: Palette.dim)
                     .draw(into: &frame, x: left + 318, y: top, clip: content)
 
                 let cellWidth = 106
-                let cellHeight = 37
+                let cellHeight = 28
                 let gapX = 8
-                let gapY = 5
-                let matrixTop = top + 27
+                let gapY = 3
+                let matrixTop = top + 22
                 for (row, padNumbers) in Self.panelRows.enumerated() {
                     for (column, padNumber) in padNumbers.enumerated() {
                         let index = padNumber - 1
@@ -330,7 +342,7 @@ final class MK3PadCalibrationDemo: LabDemo, @unchecked Sendable {
                             .draw(into: &frame, x: rect.x + 6, y: rect.y + 4, clip: rect)
                         BitmapLabel("\(samples[index].count)/5", font: .grid, color: isHeld ? Palette.text : Palette.dim)
                             .draw(into: &frame, x: rect.x + 72, y: rect.y + 4, clip: rect)
-                        let track = MK2PixelRect(x: rect.x + 6, y: rect.y + 27, width: rect.width - 12, height: 5)
+                        let track = MK2PixelRect(x: rect.x + 6, y: rect.y + 21, width: rect.width - 12, height: 3)
                         frame.fill(track, Palette.track)
                         let meterValue = pressure > 0 ? pressure : lastHit
                         let fillWidth = meterValue * track.width / MaschineMK3Protocol.padMaximumPressure
@@ -340,6 +352,7 @@ final class MK3PadCalibrationDemo: LabDemo, @unchecked Sendable {
                     }
                 }
             }
+            context.hardwareSettings.footer(setting: .padSensitivity, label: "HW SENS", context: context)
         }.build(renderer: context.renderer)
     }
 

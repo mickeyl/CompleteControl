@@ -560,6 +560,171 @@ static bool parse_nonnegative_int(const char *text, int *valueOut) {
     return true;
 }
 
+/* These offsets include the report ID at byte zero. This is deliberately a
+ * read-only MK3 investigation, not a settings API for other NI products. */
+static int dump_surface_settings(libusb_device_handle *handle) {
+    const uint8_t reports[] = {0xf8, 0xf9, 0xd0};
+    const unsigned offsets[] = {8, 8, 7};
+    const char *labels[] = {"left-display candidate brightness", "right-display candidate brightness", "pad candidate sensitivity"};
+    int failures = 0;
+    for (size_t index = 0; index < sizeof(reports); index++) {
+        uint8_t buffer[64] = {0};
+        buffer[0] = reports[index];
+        /* HID GET_REPORT, Feature type 3, verified MK3 HID interface 4.
+         * No interface claims, detach calls, or SET_REPORT requests here. */
+        int length = libusb_control_transfer(handle, 0xa1, 0x01,
+                                             (uint16_t)(0x0300 | reports[index]),
+                                             4, buffer, sizeof(buffer), 1000);
+        if (length < 0) {
+            fprintf(stderr, "GET_REPORT feature 0x%02x interface 4 failed: %s\n",
+                    reports[index], libusb_error_name(length));
+            failures++;
+            continue;
+        }
+        printf("Feature report 0x%02x length=%d (raw buffer includes report ID):\n", reports[index], length);
+        print_hex_lines(buffer, length, "  ");
+        if ((unsigned)length <= offsets[index] || buffer[0] != reports[index]) {
+            fprintf(stderr, "Feature 0x%02x has an unexpected length or report ID; no setting inferred.\n", reports[index]);
+            failures++;
+            continue;
+        }
+        printf("  %s: buffer[%u]=%u (Deckard interpretation, pending local validation)\n",
+               labels[index], offsets[index], buffer[offsets[index]]);
+    }
+    return failures == 0 ? 0 : 1;
+}
+
+static int feature_read(libusb_device_handle *handle, uint8_t id, uint8_t *buffer) {
+    memset(buffer, 0, 64);
+    buffer[0] = id;
+    int length = libusb_control_transfer(handle, 0xa1, 0x01,
+                                         (uint16_t)(0x0300 | id), 4, buffer, 64, 1000);
+    if (length < 1 || buffer[0] != id) {
+        fprintf(stderr, "Feature read 0x%02x failed or returned an unexpected report ID (result=%d).\n", id, length);
+        return -1;
+    }
+    printf("GET feature 0x%02x length=%d: ", id, length);
+    print_hex(buffer, length);
+    printf("\n");
+    fflush(stdout);
+    return length;
+}
+
+static bool feature_write(libusb_device_handle *handle, const uint8_t *buffer, int length) {
+    int result = libusb_control_transfer(handle, 0x21, 0x09,
+                                         (uint16_t)(0x0300 | buffer[0]), 4,
+                                         (uint8_t *)buffer, (uint16_t)length, 1000);
+    printf("SET feature 0x%02x length=%d result=%d: ", buffer[0], length, result);
+    print_hex(buffer, length);
+    printf("\n");
+    fflush(stdout);
+    if (result != length) {
+        fprintf(stderr, "Feature write 0x%02x failed or was short; attempting original-report restoration.\n", buffer[0]);
+        return false;
+    }
+    return true;
+}
+
+/* Bounded bench test for the captured 1.4.6 MK3 layout only. Always save all
+ * originals before the first write and verify exact-byte restoration. */
+static int test_surface_settings(libusb_device_handle *handle) {
+    const uint8_t ids[] = {0xf8, 0xf9, 0xd0};
+    const unsigned offsets[] = {8, 8, 7};
+    const int lengths[] = {11, 11, 33};
+    uint8_t originals[3][64];
+    for (int index = 0; index < 3; index++) {
+        if (feature_read(handle, ids[index], originals[index]) != lengths[index] ||
+            originals[index][offsets[index]] > 100) {
+            fprintf(stderr, "Unexpected original feature 0x%02x; no settings written.\n", ids[index]);
+            return 1;
+        }
+    }
+    for (int index = 0; index < 3 && !g_shouldStop; index++) {
+        uint8_t modified[64], readback[64];
+        memcpy(modified, originals[index], sizeof(modified));
+        uint8_t target = index < 2 ? 20 : 50;
+        if (modified[offsets[index]] == target) target = 60;
+        modified[offsets[index]] = target;
+        printf("BENCH feature 0x%02x: byte %u %u -> %u; holding for %d seconds, then restoring.\n",
+               ids[index], offsets[index], originals[index][offsets[index]], target, index < 2 ? 5 : 1);
+        fflush(stdout);
+        bool passed = feature_write(handle, modified, lengths[index]);
+        if (passed) {
+            int length = feature_read(handle, ids[index], readback);
+            passed = length == lengths[index] && memcmp(readback, modified, lengths[index]) == 0;
+            if (!passed) fprintf(stderr, "Modified feature 0x%02x did not read back exactly.\n", ids[index]);
+            if (index < 2) {
+                /* A panel write may affect both backlights. Capture its peer. */
+                int peer = 1 - index;
+                if (feature_read(handle, ids[peer], readback) != lengths[peer]) passed = false;
+            }
+            if (passed && !g_shouldStop) {
+                struct timespec duration = {.tv_sec = index < 2 ? 5 : 1, .tv_nsec = 0};
+                nanosleep(&duration, NULL);
+            }
+        }
+        /* Restore both panel reports after either panel test, regardless of
+         * whether a failed/short transfer may have partially changed state. */
+        int first = index < 2 ? 0 : 2;
+        int last = index < 2 ? 1 : 2;
+        for (int restore = first; restore <= last; restore++) {
+            if (!feature_write(handle, originals[restore], lengths[restore])) passed = false;
+        }
+        for (int restore = first; restore <= last; restore++) {
+            int length = feature_read(handle, ids[restore], readback);
+            if (length != lengths[restore] || memcmp(readback, originals[restore], lengths[restore]) != 0) {
+                fprintf(stderr, "RESTORATION FAILED for feature 0x%02x. Original bytes are logged above.\n", ids[restore]);
+                passed = false;
+            }
+        }
+        printf("BENCH feature 0x%02x %s\n", ids[index], passed ? "PASS (original bytes restored)" : "FAIL (inspect restoration log)");
+        fflush(stdout);
+        if (!passed) return 1;
+    }
+    return g_shouldStop ? 130 : 0;
+}
+
+/* Feature control only: the existing daemon keeps its HID/display claims and
+ * input reactor. The Python wrapper observes its passive text input channel. */
+static int sequence_pad_settings(libusb_device_handle *handle, int seconds, bool referenceOnly) {
+    uint8_t original[64], modified[64], readback[64];
+    if (feature_read(handle, 0xd0, original) != 33 || original[7] > 100) {
+        fprintf(stderr, "Unexpected pad settings; no writes performed.\n");
+        return 1;
+    }
+    const uint8_t levels[] = {original[7], 25, 100, original[7]};
+    int status = 0;
+    int phases = referenceOnly ? 1 : 4;
+    for (int phase = 0; phase < phases && !g_shouldStop; phase++) {
+        memcpy(modified, original, sizeof(modified));
+        modified[7] = levels[phase];
+        if (!feature_write(handle, modified, 33) || feature_read(handle, 0xd0, readback) != 33 ||
+            memcmp(readback, modified, 33) != 0) {
+            status = 1;
+            break;
+        }
+        printf("PAD_CAPTURE sensitivity=%u seconds=%d physical_pad=1 hardware_index=12 phase=%d\n", levels[phase], seconds, phase + 1);
+        fflush(stdout);
+        fprintf(stderr, "PHASE %d/%d: sensitivity %u; play for %d seconds.\n", phase + 1, phases, levels[phase], seconds);
+        struct timespec duration = {.tv_sec = seconds, .tv_nsec = 0};
+        nanosleep(&duration, NULL);
+        printf("PAD_CAPTURE_END phase=%d\n", phase + 1);
+        fflush(stdout);
+        /* Give the observer time to stop an empty capture before advancing. */
+        struct timespec transition = {.tv_sec = 0, .tv_nsec = 200000000};
+        if (!g_shouldStop) nanosleep(&transition, NULL);
+    }
+    fprintf(stderr, "STOP playing; release the pad. Restoring original D0.\n");
+    if (!g_shouldStop) {
+        struct timespec release = {.tv_sec = 3, .tv_nsec = 0};
+        nanosleep(&release, NULL);
+    }
+    bool restored = feature_write(handle, original, 33);
+    restored = feature_read(handle, 0xd0, readback) == 33 && memcmp(readback, original, 33) == 0 && restored;
+    fprintf(stderr, "Pad settings restoration: %s\n", restored ? "verified exact original bytes" : "FAILED; original bytes are in capture");
+    return !restored ? 1 : g_shouldStop ? 130 : status;
+}
+
 static void usage(FILE *stream, const char *argv0) {
     fprintf(stream,
             "Examples:\n"
@@ -577,13 +742,21 @@ static void usage(FILE *stream, const char *argv0) {
             "\n"
             "Options:\n"
             "  --describe                   Print descriptors without claiming interfaces.\n"
+            "  --surface-settings           Read MK3 F8/F9/D0 feature reports plus descriptors; requires --pid 0x1600.\n"
+            "                               EP0 only; daemon may remain running. Usually requires sudo. Never writes settings.\n"
+            "  --surface-settings-test      MK3 firmware 1.4.6 only: step F8/F9/D0 once, read back, restore originals.\n"
+            "                               Requires --pid 0x1600; daemon may remain running. No F3 LED writes.\n"
+            "  --pad-sequence               EP0-only sequence: original, 25, 100, original; --seconds per phase (1..30).\n"
+            "                               Use Scripts/mk3-pad-bench.py to observe existing daemon input.\n"
+            "  --pad-reference              One phase at original D0, via EP0; --seconds 1..30.\n"
             "  --interfaces <list>          Claim only comma-separated interfaces, for example 4,5.\n"
             "  --display-repl               Claim only the display interface and open the REPL.\n"
             "  --display-command-self-test  Verify packet construction without USB hardware.\n"
             "  --pid <value>                Select a supported product ID, for example 0x1600.\n"
             "  --seconds <count>            Stop packet capture after this many seconds.\n"
             "  --no-detach                  Do not detach kernel drivers before claiming USB.\n"
-            "  -h, --help                   Show this help.\n",
+            "  -h, --help                   Show this help.\n"
+            "\nExit codes: 0 success; 1 USB/read failure; 2 invalid arguments.\n",
             argv0,
             argv0,
             argv0,
@@ -599,6 +772,10 @@ int main(int argc, char **argv) {
     bool displayREPL = false;
     bool displayCommandSelfTest = false;
     bool describeOnly = false;
+    bool surfaceSettings = false;
+    bool surfaceSettingsTest = false;
+    bool padSequence = false;
+    bool padReference = false;
     InterfaceSelection interfaceSelection = {0};
 
     if (argc == 2 && strcmp(argv[1], "help") == 0) {
@@ -615,6 +792,10 @@ int main(int argc, char **argv) {
         {"display-command-self-test", no_argument, NULL, 1002},
         {"describe", no_argument, NULL, 1003},
         {"interfaces", required_argument, NULL, 1004},
+        {"surface-settings", no_argument, NULL, 1005},
+        {"surface-settings-test", no_argument, NULL, 1006},
+        {"pad-sequence", no_argument, NULL, 1008},
+        {"pad-reference", no_argument, NULL, 1009},
         {NULL, 0, NULL, 0},
     };
 
@@ -654,6 +835,18 @@ int main(int argc, char **argv) {
                     return 2;
                 }
                 break;
+            case 1005:
+                surfaceSettings = true;
+                break;
+            case 1006:
+                surfaceSettingsTest = true;
+                break;
+            case 1008:
+                padSequence = true;
+                break;
+            case 1009:
+                padReference = true;
+                break;
             default:
                 fprintf(stderr, "Run `%s --help` for usage.\n", argv[0]);
                 return 2;
@@ -668,6 +861,26 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Unsupported --pid 0x%04x. Supported products are 0x1600, 0x1610, 0x1620, and 0x1630.\n", forcedPID);
         return 2;
     }
+    if (padReference && padSequence) {
+        fprintf(stderr, "Choose either --pad-reference or --pad-sequence.\n");
+        return 2;
+    }
+    if (padReference) padSequence = true;
+    if (padSequence) {
+        if (forcedPID != kMaschineMK3PID || seconds < 1 || seconds > 30 || describeOnly ||
+            surfaceSettings || surfaceSettingsTest || displayREPL || displayCommandSelfTest || interfaceSelection.count != 0) {
+            fprintf(stderr, "Use --pid 0x1600 --pad-sequence --seconds 20 without capture/display modes.\n");
+            return 2;
+        }
+    }
+    if (surfaceSettings || surfaceSettingsTest) {
+        if (forcedPID != kMaschineMK3PID || describeOnly || displayREPL || displayCommandSelfTest ||
+            seconds != 0 || interfaceSelection.count != 0 || (surfaceSettings && surfaceSettingsTest)) {
+            fprintf(stderr, "Use --pid 0x1600 with either --surface-settings or --surface-settings-test, without capture, display, or --describe options.\n");
+            return 2;
+        }
+        describeOnly = true;
+    }
     if (displayREPL && seconds != 0) {
         fprintf(stderr, "--seconds cannot be combined with --display-repl; leave the REPL with `quit` or Ctrl-C.\n");
         return 2;
@@ -680,7 +893,7 @@ int main(int argc, char **argv) {
         fprintf(stderr, "--interfaces cannot be combined with --display-repl; the REPL selects its verified display interface.\n");
         return 2;
     }
-    if (forcedPID == kMaschineMK3PID && !describeOnly && !displayREPL && interfaceSelection.count == 0) {
+    if (forcedPID == kMaschineMK3PID && !describeOnly && !displayREPL && !padSequence && interfaceSelection.count == 0) {
         fprintf(stderr, "Refusing to claim every MASCHINE MK3 interface. Pass --interfaces 4 for HID capture or use --describe.\n");
         return 2;
     }
@@ -748,12 +961,14 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    const char *mode = describeOnly ? "describe" : (displayREPL ? "display-repl" : "capture");
+    const char *mode = padSequence ? (padReference ? "feature-reference" : "feature-sequence")
+        : surfaceSettings ? "feature-read" : surfaceSettingsTest ? "feature-test"
+        : describeOnly ? "describe" : displayREPL ? "display-repl" : "capture";
     printf("MK2USBSpy pid=0x%04x mode=%s seconds=%d detach=%s\n",
            selectedDescriptor.idProduct,
            mode,
            seconds,
-           detachKernelDrivers ? "yes" : "no");
+           detachKernelDrivers && !describeOnly && !padSequence ? "yes" : "no");
 
     if (displayREPL) {
         if (selectedDescriptor.idProduct == kMaschineMK3PID) {
@@ -774,11 +989,28 @@ int main(int argc, char **argv) {
     }
 
     dump_descriptors(selected, handle);
-    if (describeOnly) {
+    if (describeOnly || padSequence) {
+        int readStatus = surfaceSettings ? dump_surface_settings(handle) : 0;
+        if (surfaceSettingsTest) {
+            if (selectedDescriptor.bcdDevice != 0x0146) {
+                fprintf(stderr, "Settings test requires the captured MK3 firmware 1.4.6; no settings written.\n");
+                readStatus = 1;
+            } else {
+                readStatus = test_surface_settings(handle);
+            }
+        }
+        if (padSequence) {
+            if (selectedDescriptor.bcdDevice != 0x0146) {
+                fprintf(stderr, "Sequence requires the captured MK3 firmware 1.4.6; no settings written.\n");
+                readStatus = 1;
+            } else {
+                readStatus = sequence_pad_settings(handle, seconds, padReference);
+            }
+        }
         libusb_close(handle);
         libusb_unref_device(selected);
         libusb_exit(context);
-        return 0;
+        return readStatus;
     }
     bool claimedInterfaces[256] = {false};
     bool detachedInterfaces[256] = {false};

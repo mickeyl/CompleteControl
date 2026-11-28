@@ -210,7 +210,7 @@ public enum KKTiming {
 }
 
 private enum KKBuildInfo {
-    static let daemonVersionBase = "0.9"
+    static let daemonVersionBase = "1.0"
 
     static func daemonVersion() -> String {
         "\(daemonVersionBase).\(KKGeneratedBuildInfo.revisionCount)"
@@ -2025,6 +2025,32 @@ public enum KompleteKontrolLibUSBServer {
                         firmwareVersionRaw: session.firmwareVersion
                     )
                     return ack(0, info.message)
+                case .surfaceSettings, .setSurfaceSetting:
+                    guard channel == .control else { return ack(-1, "surface settings require control channel") }
+                    guard (frame.type == .surfaceSettings && frame.payload.isEmpty) ||
+                          (frame.type == .setSurfaceSetting && frame.payload.count == 2 &&
+                           KKSurfaceSetting(rawValue: frame.payload[0])?.accepts(Int(frame.payload[1])) == true) else {
+                        return ack(-1, "invalid surface-settings payload")
+                    }
+                    guard let session = ensureSession() else { return ack(-2, "no session") }
+                    sessionIOLock.lockShared()
+                    defer { sessionIOLock.unlock() }
+                    lock.lock()
+                    let isCurrent = libusbSession === session
+                    lock.unlock()
+                    guard isCurrent else { return ack(-2, "device session changed") }
+                    do {
+                        let data: Data
+                        if frame.type == .surfaceSettings {
+                            data = try JSONEncoder().encode(KontrolSurfaceSettingsController.read(session))
+                        } else {
+                            data = try JSONEncoder().encode(KontrolSurfaceSettingsController.set(
+                                session, setting: KKSurfaceSetting(rawValue: frame.payload[0])!, value: Int(frame.payload[1])))
+                        }
+                        return ack(0, String(decoding: data, as: UTF8.self))
+                    } catch let KKSurfaceSettingsError.rejected(status, message) {
+                        return ack(status, message)
+                    } catch { return ack(-3, error.localizedDescription) }
                 case .register:
                     guard let registration = KKDaemonBinaryCodec.parseRegisterPayload(frame.payload) else {
                         return ack(-1, "register parse")
@@ -4347,6 +4373,15 @@ public enum KompleteKontrolLibUSBServer {
                     eventPayload = Array(message.utf8)
             }
             let fds = clientFDs.filter { !binaryControlClientIDs.contains($0.key) }.map(\.value)
+            // Serialize text pushes with markControlClientBinary. A callback can
+            // run on another USB worker: no captured legacy fd may write text
+            // after binary classification (and potentially after its ACK).
+            let bytes = Array((message + "\n").utf8)
+            for fd in fds {
+                bytes.withUnsafeBytes { raw in
+                    _ = Darwin.write(fd, raw.baseAddress, bytes.count)
+                }
+            }
             // An accepted event socket is not live until its register request has
             // completed. Sending sooner can place a hardware event before the
             // register ack, where the synchronous request reader must discard it.
@@ -4355,12 +4390,6 @@ public enum KompleteKontrolLibUSBServer {
             }
             lock.unlock()
             daemonTraceLog("push clients=\(fds.count) eventClients=\(eventFDs.count) message=\(message)", group: "client")
-            let bytes = Array((message + "\n").utf8)
-            for fd in fds {
-                bytes.withUnsafeBytes { raw in
-                    _ = Darwin.write(fd, raw.baseAddress, bytes.count)
-                }
-            }
             guard !eventFDs.isEmpty else { return }
             let sequence = UInt32(truncatingIfNeeded: kind == .midi ? midiPushSequence : inputPushSequence)
             let frame = KKDaemonBinaryFrame(channel: .event, type: eventType, sequence: sequence, payload: eventPayload)

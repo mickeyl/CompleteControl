@@ -33,6 +33,13 @@ final class SimulatorDeviceSession: KontrolDeviceSession {
     private let sendLock = NSLock()      // serializes frames from display/state queues
     private let displayPacketLock = NSLock()
     private var lostFlag = false
+    // Device-side feature state lives below the session seam. Backlight does not
+    // alter framebuffer pixels, just as on hardware; simulator wire stays v2.
+    private var features: [UInt8: [UInt8]] = [
+        0xf8: [0xf8, 0xe0, 1, 0x10, 1, 0x10, 0x60, 1, 100, 0x32, 0],
+        0xf9: [0xf9, 0xe0, 1, 0x10, 1, 0x10, 0x60, 1, 100, 0x32, 0],
+        0xd0: [0xd0, 2, 0, 0, 0x16, 100, 100, 75, 3, 1] + [UInt8](repeating: 0xff, count: 23)
+    ]
 
     // Overridden by an `.identity` frame from the simulator's "Device Identity…" settings
     // dialog. Defaults to the bench-verified S61 MK2 bcdDevice 0x0060 (firmware 0.6.0; see
@@ -136,6 +143,36 @@ final class SimulatorDeviceSession: KontrolDeviceSession {
     }
 
     // MARK: Output
+
+    private func supportsFeature(_ reportID: UInt8) -> Bool {
+        descriptor.productID == 0x1600 ||
+            (descriptor.productID == 0x1620 && (reportID == 0xf8 || reportID == 0xf9))
+    }
+
+    func getFeature(reportID: UInt8, count: Int) -> (result: KontrolUSBResult, bytes: [UInt8]) {
+        lock.lock(); defer { lock.unlock() }
+        guard !lostFlag, supportsFeature(reportID), let bytes = features[reportID], bytes.count == count else {
+            return (Self.makeResult(status: -12, "unsupported simulator feature"), [])
+        }
+        var result = Self.makeResult(status: 0, "simulator feature")
+        result.transferredBytes = UInt32(bytes.count)
+        return (result, bytes)
+    }
+
+    func setFeature(reportID: UInt8, bytes: [UInt8]) -> KontrolUSBResult {
+        lock.lock(); defer { lock.unlock() }
+        guard !lostFlag, supportsFeature(reportID), bytes.first == reportID,
+              let original = features[reportID], original.count == bytes.count else {
+            return Self.makeResult(status: -12, "unsupported simulator feature")
+        }
+        features[reportID] = bytes
+        if reportID == 0xf8 || reportID == 0xf9 {
+            features[reportID == 0xf8 ? 0xf9 : 0xf8]?[8] = bytes[8]
+        }
+        var result = Self.makeResult(status: 0, "simulator feature")
+        result.transferredBytes = UInt32(bytes.count)
+        return result
+    }
 
     func write(reportID: UInt8, payload: [UInt8]) -> KontrolUSBResult {
         send(.report(reportID: reportID, bytes: payload))

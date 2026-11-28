@@ -1,0 +1,10 @@
+S61 MK2 feature-report bench, 2026-11-28
+USB 17cc:1620, bcdDevice 0060 (firmware 0.6.0), HID interface 2
+Buffers include report ID; brightness is buffer byte 8.
+Original F8: f8 e0 01 10 01 10 60 01 64 32 00
+Original F9: f9 e0 01 10 01 10 60 01 64 32 00
+SET F8 brightness 20; GET F8=20 and F9=20: PASS
+Owner confirmed both displays dimmed together and returned: PASS
+Restored both full original reports and compared byte-for-byte: PASS
+No interface claim/detach or daemon restart during this feature test.
+D0 and F3 were not tested. Independent F9 dimming was not tested on S61.

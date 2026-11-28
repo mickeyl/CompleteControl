@@ -1208,6 +1208,36 @@ KontrolUSBResult KontrolUSBLibUSBSessionWrite(KontrolUSBLibUSBSessionRef session
     return result;
 }
 
+// Keep Feature (type 3) separate from Output (type 2) reports.
+static KontrolUSBResult session_feature(KontrolUSBLibUSBSessionRef ref, uint8_t reportID,
+                                       uint8_t *bytes, uint32_t count, int writing) {
+    KontrolUSBResult result = {0};
+    result.status = LIBUSB_ERROR_INVALID_PARAM;
+    KontrolLibUSBSession *session = (KontrolLibUSBSession *)ref;
+    if (!session || !session->handle || !session->surfaceClaimed || !bytes ||
+        session->surfaceInterface == KONTROL_NO_INTERFACE || count < 1 || count > 64 ||
+        (writing && bytes[0] != reportID)) return result;
+    result.opened = 1;
+    int status = libusb_control_transfer(session->handle, writing ? 0x21 : 0xa1,
+                                        writing ? 0x09 : 0x01, 0x0300 | reportID,
+                                        session->surfaceInterface, bytes, (uint16_t)count, 250);
+    if (status >= 0) result.transferredBytes = (uint32_t)status;
+    result.status = status < 0 ? status : ((uint32_t)status == count ? 0 : LIBUSB_ERROR_IO);
+    result_append(&result, "feature 0x%02x %s: %d/%u; ", reportID, writing ? "set" : "get", status, count);
+    return result;
+}
+
+KontrolUSBResult KontrolUSBLibUSBSessionGetFeature(KontrolUSBLibUSBSessionRef ref, uint8_t reportID, uint8_t *bytes, uint32_t count) {
+    return session_feature(ref, reportID, bytes, count, 0);
+}
+
+KontrolUSBResult KontrolUSBLibUSBSessionSetFeature(KontrolUSBLibUSBSessionRef ref, uint8_t reportID, const uint8_t *bytes, uint32_t count) {
+    if (!bytes || count > 64) { KontrolUSBResult r = {0}; r.status = LIBUSB_ERROR_INVALID_PARAM; return r; }
+    uint8_t copy[64];
+    memcpy(copy, bytes, count);
+    return session_feature(ref, reportID, copy, count, 1);
+}
+
 static void put_be16(uint8_t *buffer, size_t *offset, uint16_t value) {
     buffer[*offset] = (uint8_t)((value >> 8) & 0xff);
     buffer[*offset + 1] = (uint8_t)(value & 0xff);

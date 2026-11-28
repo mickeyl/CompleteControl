@@ -27,6 +27,10 @@ public enum KKDaemonBinaryMessageType: UInt16, Sendable {
     /// Wait until all display work queued before this request has completed and
     /// return cumulative physical transport counters in the ack message.
     case displayBarrier = 9
+    /// Supported hardware settings and current values; ack contains KKSurfaceSettings JSON.
+    case surfaceSettings = 10
+    /// [setting ID, percentage]; ack contains verified KKSurfaceSettingState JSON.
+    case setSurfaceSetting = 11
     case input = 16
     case midi = 17
     case device = 18
@@ -500,6 +504,25 @@ public enum KKDaemonBinaryReadResult: Sendable, Equatable {
     case disconnected
 }
 
+/// Control sockets historically push text before their first binary command.
+/// true = binary prefix ready, false = incomplete prelude, nil = malformed.
+/// Event/display connections never use this compatibility parser.
+enum KKDaemonControlPrelude {
+    static func consume(from buffer: inout [UInt8]) -> Bool? {
+        let magic: [UInt8] = [0x4b, 0x4b, 0x32, 0]
+        let prefixes = [Array("in @".utf8), Array("midi @".utf8), Array("device ".utf8)]
+        while !buffer.isEmpty {
+            if buffer.starts(with: magic) { return true }
+            if magic.starts(with: buffer) { return false }
+            guard prefixes.contains(where: { buffer.starts(with: $0) || $0.starts(with: buffer) }) else { return nil }
+            guard let end = buffer.firstIndex(of: 10) else { return buffer.count <= 32_768 ? false : nil }
+            guard end <= 32_768, String(bytes: buffer[..<end], encoding: .utf8) != nil else { return nil }
+            buffer.removeFirst(end + 1)
+        }
+        return false
+    }
+}
+
 public final class KompleteKontrolDaemonBinaryClient: @unchecked Sendable {
     private let channel: KKDaemonBinaryChannel
     private let fd: Int32
@@ -507,6 +530,7 @@ public final class KompleteKontrolDaemonBinaryClient: @unchecked Sendable {
     private var buffer: [UInt8] = []
     private var nextSequence: UInt32 = 0
     private var desynced = false
+    private var receivedBinaryFrame = false
 
     /// Set once a send times out after already writing some bytes to the socket: the frame
     /// boundary is corrupted for every send from that point on (this connection has no way
@@ -580,10 +604,9 @@ public final class KompleteKontrolDaemonBinaryClient: @unchecked Sendable {
         guard send(frame.encoded(), timeoutUsec: sendTimeoutUsec ?? timeoutUsec) else { return nil }
         let deadline = Date().addingTimeInterval(TimeInterval(timeoutUsec) / 1_000_000.0)
         while Date() < deadline {
-            if let frame = readFrame(until: deadline) {
-                guard frame.type == .ack, frame.sequence == sequence else { continue }
-                return KKDaemonBinaryCodec.parseAckPayload(frame.payload)
-            }
+            guard let frame = readFrame(until: deadline) else { return nil }
+            guard frame.type == .ack, frame.sequence == sequence else { continue }
+            return KKDaemonBinaryCodec.parseAckPayload(frame.payload)
         }
         return nil
     }
@@ -688,11 +711,20 @@ public final class KompleteKontrolDaemonBinaryClient: @unchecked Sendable {
 
     private func readFrameResult(until deadline: Date) -> KKDaemonBinaryReadResult {
         while Date() < deadline {
-            if buffer.count >= KKDaemonBinaryFrame.headerByteCount {
+            // The shared control endpoint starts in legacy text mode. Input can
+            // arrive after accept but before the first binary request is classified.
+            // Consume only that bounded startup prelude, never later corruption.
+            let canDecode: Bool
+            if channel == .control && !receivedBinaryFrame {
+                guard let ready = KKDaemonControlPrelude.consume(from: &buffer) else { return .disconnected }
+                canDecode = ready
+            } else { canDecode = true }
+            if canDecode && buffer.count >= KKDaemonBinaryFrame.headerByteCount {
                 guard let frames = KKDaemonBinaryCodec.decodeFrames(from: &buffer) else {
                     return .disconnected
                 }
                 if let frame = frames.first {
+                    receivedBinaryFrame = true
                     if frames.count > 1 {
                         let rest = frames.dropFirst().flatMap { $0.encoded() }
                         buffer.insert(contentsOf: rest, at: 0)

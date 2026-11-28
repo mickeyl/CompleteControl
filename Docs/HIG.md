@@ -430,3 +430,30 @@ The `instrument-sequence` Widget Lab realization exercises selection, pitch,
 volume, and tick speed without requiring a Paulinche document.
 
 ![Instrument sequence page](images/hig/paulinche-instrument-sequence.png)
+
+
+## Hardware settings in Widget Lab
+
+The Calibration category contains **Display Brightness**, a common E1 backlight
+control for both displays with neutral reference swatches, and **MASCHINE MK3
+Pad Calibration**, whose E1 **HW SENS** adjusts hardware sensitivity. E5-E8 still
+edit only the host trigger/velocity/pressure mapping. F1 clears the pad samples;
+a confirmed hardware sensitivity change clears samples automatically so values
+from different hardware settings are not mixed.
+
+Both hardware controls use the standard encoder value cell, show percent and
+confirmed readback, and mark a pending target with `*`. Brightness keeps fine
+integer steps. Pad sensitivity exposes only **25%, 50%, 75%, 100%**, with the
+unchanged **75% default**. Double-touch E1 restores the opening brightness or
+75% sensitivity. The adjacent footer explains the stage/default or current
+state. F2 reloads settings. Encoder bursts coalesce; a failed write clears queued
+targets and triggers one re-read rather than leaving a stale active control. Unsupported/read-failed controls
+have a muted `--` value and no encoder binding. The browser keeps the brightness
+page visible so an unsupported device can show its reason. Support currently
+covers both controls on MASCHINE MK3 firmware 1.4.6 and brightness only on
+S61 MK2 firmware 0.6.0. Reads never apply a default to the hardware.
+No raw USB fields are exposed in the interaction.
+
+![Display brightness](images/hig/hig-display-brightness.png)
+![Unsupported hardware settings](images/hig/hig-display-brightness-unsupported.png)
+![Pad sensitivity and velocity calibration](images/hig/hig-mk3-pad-calibration-strike.png)

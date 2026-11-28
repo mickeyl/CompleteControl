@@ -1,0 +1,29 @@
+# MASCHINE MK3 17cc:1600 bcdDevice=0x0146; 2026-11-28
+# Owner confirmed both displays dimmed together after either F8 or F9 write.
+GET feature 0xf8 length=11: f8 e0 01 10 01 10 60 01 64 32 00
+GET feature 0xf9 length=11: f9 e0 01 10 01 10 60 01 64 32 00
+GET feature 0xd0 length=33: d0 02 00 00 16 64 64 4b 03 01 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+BENCH feature 0xf8: byte 8 100 -> 20; holding for 5 seconds, then restoring.
+SET feature 0xf8 length=11 result=11: f8 e0 01 10 01 10 60 01 14 32 00
+GET feature 0xf8 length=11: f8 e0 01 10 01 10 60 01 14 32 00
+GET feature 0xf9 length=11: f9 e0 01 10 01 10 60 01 14 32 00
+SET feature 0xf8 length=11 result=11: f8 e0 01 10 01 10 60 01 64 32 00
+SET feature 0xf9 length=11 result=11: f9 e0 01 10 01 10 60 01 64 32 00
+GET feature 0xf8 length=11: f8 e0 01 10 01 10 60 01 64 32 00
+GET feature 0xf9 length=11: f9 e0 01 10 01 10 60 01 64 32 00
+BENCH feature 0xf8 PASS (original bytes restored)
+BENCH feature 0xf9: byte 8 100 -> 20; holding for 5 seconds, then restoring.
+SET feature 0xf9 length=11 result=11: f9 e0 01 10 01 10 60 01 14 32 00
+GET feature 0xf9 length=11: f9 e0 01 10 01 10 60 01 14 32 00
+GET feature 0xf8 length=11: f8 e0 01 10 01 10 60 01 14 32 00
+SET feature 0xf8 length=11 result=11: f8 e0 01 10 01 10 60 01 64 32 00
+SET feature 0xf9 length=11 result=11: f9 e0 01 10 01 10 60 01 64 32 00
+GET feature 0xf8 length=11: f8 e0 01 10 01 10 60 01 64 32 00
+GET feature 0xf9 length=11: f9 e0 01 10 01 10 60 01 64 32 00
+BENCH feature 0xf9 PASS (original bytes restored)
+BENCH feature 0xd0: byte 7 75 -> 50; holding for 1 seconds, then restoring.
+SET feature 0xd0 length=33 result=33: d0 02 00 00 16 64 64 32 03 01 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+GET feature 0xd0 length=33: d0 02 00 00 16 64 64 32 03 01 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+SET feature 0xd0 length=33 result=33: d0 02 00 00 16 64 64 4b 03 01 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+GET feature 0xd0 length=33: d0 02 00 00 16 64 64 4b 03 01 ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+BENCH feature 0xd0 PASS (original bytes restored)

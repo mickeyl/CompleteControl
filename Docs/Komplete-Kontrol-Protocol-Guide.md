@@ -283,6 +283,147 @@ Kit2 therefore collapses semantic RGB requests onto representatives H01, H03,
 H05, H06, H07, H09, H11, H13, and H14. Literal diagnostic bytes still pass
 through unchanged so Widget Lab can display and re-check every native hue.
 
+### Surface feature reports: display backlight and candidate pad sensitivity
+
+Bench pass on 2026-11-28, `17cc:1600`, `bcdDevice 0x0146`. All offsets below
+include the report ID at buffer index 0; the equivalent payload-only offset is
+one less. Feature transfers use HID interface 4: GET_REPORT is
+`bmRequestType=0xA1`, `bRequest=0x01`; SET_REPORT is `0x21`, `0x09`.
+Both use `wValue=(3 << 8) | reportID` (Feature type 3), not Output type 2.
+Always preserve the full report and change only the verified field.
+
+| Report | Total bytes / payload bytes | Field | Verified behavior |
+| --- | --- | --- | --- |
+| `F8` | 11 / 10 | buffer byte 8, payload byte 7 | Backlight; writing 20 changed both F8/F9 readbacks and visibly dimmed both panels. |
+| `F9` | 11 / 10 | buffer byte 8, payload byte 7 | Same coupled behavior when written independently. |
+| `D0` | 33 / 32 | buffer byte 7, payload byte 6 | Candidate sensitivity field from Deckard; values 25, 50, 75, 100 read/write successfully. No calibrated musical interpretation established. |
+
+Initial buffers:
+
+```text
+F8: f8 e0 01 10 01 10 60 01 64 32 00
+F9: f9 e0 01 10 01 10 60 01 64 32 00
+D0: d0 02 00 00 16 64 64 4b 03 01 ff ff ff ff ff ff
+    ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff
+```
+
+The owner confirmed both panels dimmed for each independent display test.
+Original reports were restored and compared byte for byte after each test.
+Pad records continued during a 75/25/100/75 sequence through the running
+daemon, whose process and USB ownership were unchanged. The owner confirmed
+normal input afterward. Human strike force was uncontrolled, and the two 75
+phases had different native-strike/touch proportions; do not infer a sensitivity
+direction, velocity curve, or new defaults from those samples. No Maschine MIDI
+reference or reconnect/power-cycle persistence comparison was recorded.
+
+The new diagnostic commands perform feature control over EP0 and observe input
+through the existing daemon, without claiming/detaching interfaces or restarting
+it. An earlier direct capture lost input on handoff and required power cycling;
+clearing the HID endpoint did not fix that handoff. libusb's macOS detach/attach
+implementation re-enumerates the entire device even when passed interface 4.
+The exact failure mechanism remains unresolved. Avoid that takeover for these
+bench routines; production lifecycle code is unchanged.
+
+The MK3 HID descriptor also declares `F3` as a one-byte Output payload; global
+LED dimming has not been locally tested and is not exposed.
+
+A separate S61 MK2 bench pass (`17cc:1620`, `bcdDevice 0x0060`) verified F8/F9
+on **HID interface 2**, not its display interface 3. Both returned the same
+11-byte buffers shown above. Writing only F8 buffer byte 8 to 20 changed both
+report readbacks; the owner confirmed **both displays dimmed together and
+returned to their original brightness**. Both complete original reports were
+restored and compared byte for byte. Production therefore uses F8 for common
+brightness on both verified devices and checks F9 as the coupled peer. Independent
+F9 dimming was verified only on MK3. No D0 request is issued on S61. S49/S88,
+other firmware revisions, and global F3 LED dimming remain unverified.
+
+#### Client surface-settings API
+
+`KompleteKontrolDaemonBinaryClient` and the asynchronous `MK2Surface2` façade
+export `surfaceSettings()` and `setSurfaceSetting(_:value:)`. `KKSurfaceSetting`
+identifies `.displayBrightness` (1, both panels together) and `.padSensitivity`
+(2, hardware field, independent of MIDI mapping). `KKSurfaceSettings` lists
+supported `KKSurfaceSettingState`s with confirmed values and raw bounds 0...100.
+Brightness permits every integer in that range. Pad sensitivity additionally
+exports `allowedValues: [25, 50, 75, 100]` and `defaultValue: 75`; the SDK and
+daemon reject other write values. This is the application's four-stage policy,
+not a claim that hardware accepts only these values or that NI uses these exact
+stages. Reads preserve any current intermediate/raw value from older software.
+No default is written on connection or page entry.
+
+| Device / firmware | Brightness | Pad sensitivity |
+| --- | --- | --- |
+| MASCHINE MK3 `1600` / `0146` (1.4.6) | Yes | Four stages, default 75 |
+| S61 MK2 `1620` / `0060` (0.6.0) | Yes | Not exposed; D0 is not queried |
+| Other product / firmware | Unverified | Unverified |
+
+Unsupported devices/firmware return an empty list with `unavailableReason`;
+connection, USB and verification failures throw `KKSurfaceSettingsError`.
+
+```swift
+let settings = try await surface.surfaceSettings()
+if settings[.displayBrightness] != nil {
+    let confirmed = try await surface.setSurfaceSetting(.displayBrightness, value: 60)
+    print(confirmed.value)
+}
+```
+
+Binary protocol v1 additions on the **control** channel (no registration needed):
+
+| Type | Request payload | Successful ACK message |
+| --- | --- | --- |
+| 10 `surfaceSettings` | Empty | JSON-encoded `KKSurfaceSettings` |
+| 11 `setSurfaceSetting` | Exactly two bytes: setting ID, allowed value (brightness 0...100; pads 25/50/75/100) | JSON-encoded `KKSurfaceSettingState` |
+
+ACK status is 0 for success, -1 for invalid payload/channel, -2 for no/current
+session, -3 for unsupported firmware or feature transfer/verification failures.
+Examples: `{"settings":[{"setting":1,"value":60,"minimum":0,"maximum":100},{"setting":2,"value":75,"minimum":0,"maximum":100,"allowedValues":[25,50,75,100],"defaultValue":75}]}`;
+set result `{"setting":1,"value":60,"minimum":0,"maximum":100}`. Optional
+`unavailableReason` is omitted when supported. Existing message IDs, framing and
+Output-report restrictions remain unchanged; F3 global LED dimming is not exposed.
+Older ccd versions do not recognize these requests; clients surface a no-response
+error and must update ccd, rather than falling back to raw USB.
+
+The daemon serializes settings requests under the session-use lock, reads the
+complete current report, patches only the verified byte, writes through the
+existing handle's EP0 and checks **all** bytes on readback. Brightness also checks
+the coupled F9 report. A failed SET/readback attempts full original-report
+restoration and reports whether restoration was confirmed. No-op values do not
+write. Failed reads never write a guessed default. This does not reset, detach,
+claim or re-open USB interfaces. Kit2 performs these requests off its surface
+actor on a dedicated serial queue and persistent, unregistered control
+connection; LED requests do not share its client lock. Late results from a
+changed connection/device are discarded, and a failed client is discarded.
+
+Control sockets retain legacy text pushes until their first binary request.
+An input event can therefore precede the first binary ACK. The binary client
+accepts bounded `in @`, `midi @`, and `device ` text lines **only before its first
+binary frame**, including fragmented lines; unknown/malformed data is rejected
+promptly. Classification and legacy writes are serialized in ccd so text cannot
+follow the binary ACK. Event/display channels remain strict binary. This fixes
+the earlier rapid-encoder failure caused by opening a fresh settings connection
+per write during live input. ccd's application version is now `1.0.<build>`
+(Git revision count); human protocol 4 and binary framing version 1 are unchanged.
+
+Widget Lab demonstrates both controls: **Display Brightness** and E1 **HW SENS**
+on **MASCHINE MK3 Pad Calibration**. Brightness retains fine integer steps;
+pad sensitivity uses only 25/50/75/100. Double-touch E1 restores brightness to
+the first value read in that lab connection, or pad sensitivity to the existing
+default 75. Sensitivity changes clear old samples; F1 clears samples manually.
+Encoder bursts coalesce while one request is in flight. A failed SET discards
+pending targets and re-reads once through a fresh connection, because a timed-out
+write may already have reached the device. F2 reloads settings; failed reads show
+an unavailable control instead of a stale confirmed value. Settings remain on
+the device when leaving a demo or exiting the lab; they are read on page entry/reconnection and never reapplied from a
+saved profile. Power-cycle persistence is not promised. The simulator models
+these feature values below `KontrolDeviceSession`, including coupled backlights;
+backlight changes do not change captured framebuffer pixels.
+
+See the [bench procedure and results](Deckard-Surface-Comparison.md#local-bench-results-2026-11-28),
+[feature-transfer evidence](../Tests/Fixtures/MK3SurfaceSettings/feature-test.txt),
+[S61 feature evidence](../Tests/Fixtures/S61SurfaceSettings/feature-test.txt),
+and [raw pad capture](../Tests/Fixtures/MK3SurfaceSettings/pad-sequence.log.gz).
+
 ### MK3 reports `0x80` and `0x81`: LED indices
 
 The output lengths come from the HID descriptor; public tables occasionally
