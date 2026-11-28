@@ -71,6 +71,30 @@ all-target/full suite at most once per local calendar day at the end of the
 substantive working session. A passing result covers only the revision and
 worktree state it actually tested; later changes still need focused validation.
 
+## If performance work is reopened
+
+Keep the proven architecture: asynchronous libusb input, the kqueue reactor,
+separate control/event/display channels, independent display/state-report
+queues, and the adaptive display encoder. No broad rewrite is justified by
+the current review evidence.
+
+The first candidate is **tick-on-present** in `MK2Surface2`: present a new
+scene promptly after idle and coalesce bursts instead of waiting for the next
+timer tick. See `Docs/transport-latency-optimization-review.md` AP1. At 60 Hz,
+the theoretical removable timer wait is 0-16.7 ms (8.3 ms average); this is
+not a measured end-to-end improvement or an input-to-audio latency claim.
+
+Any performance change must prove its benefit with a reproducible before/after
+benchmark on the same hardware, build configuration, and workload. Measure
+idle and sustained-load latency distributions, including tail latency, final
+state correctness, lost/reordered input, and CPU cost; do not accept a change
+on theoretical savings or a single favorable sample. Preserve existing
+architecture and behavior unless measurements justify a specific change.
+
+Segment coalescing for fragmented display updates is a secondary local
+candidate (see `Docs/Backlog.md`). Client MainActor/input-to-audio timing and
+live-song adoption need profiling before proposing a separate performance path.
+
 ## Daemon
 
 The normal hardware daemon is `ccd --kk-libusb-daemon [socket-path]
