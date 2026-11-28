@@ -4,6 +4,28 @@
 
 - No item is currently committed as the immediate next slice.
 
+## Waiting for hardware access
+
+- **Deckard follow-up: MK3 hardware settings and velocity curves (noted
+  2026-11-17).** The owner will announce when hardware access is available.
+  Then build bounded test routines for (1) global LED brightness, display
+  backlight, and hardware pad sensitivity, and (2) timestamped HID/Maschine
+  MIDI measurements of velocity curves. These are external findings pending
+  local verification, not established protocol behavior or implementation
+  commitments. See the full [Deckard surface comparison](Deckard-Surface-Comparison.md),
+  including source revisions, evidence limits, and the deferred bench scope.
+
+## Investigations from the Deckard follow-up
+
+- **Client input and live-edit adoption timing (noted 2026-11-21).** Deckard's
+  newer dispatch/adoption changes make CornucopiaSoundSystem's MainActor input
+  delivery and render-thread song-update work worth profiling under concurrent
+  editing and display load. This is a measurement target, not a measured latency
+  deficit or an immediate implementation commitment. Automation indicators,
+  scoped erase commands, and optional persistent held pages are further product
+  workflow ideas. See the dated follow-up in the
+  [Deckard surface comparison](Deckard-Surface-Comparison.md#follow-up-2026-11-21).
+
 ## Recently completed
 
 - **Display-pipeline performance slice and measurement closure (completed

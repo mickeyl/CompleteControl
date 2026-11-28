@@ -364,6 +364,9 @@ Protocol changes belong in the canonical protocol guide, not only in handover
 notes. Architecture experiments and deferred work belong in
 [Docs/Backlog.md](Docs/Backlog.md).
 
+The [Deckard surface comparison](Docs/Deckard-Surface-Comparison.md) reviews
+another MASCHINE implementation and records hardware findings to investigate.
+
 ## License
 
 CompleteControl is released under the [MIT License](LICENSE).
